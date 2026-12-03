@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, Monitor, MonitorOff, X } from 'lucide-react';
+import {
+  ChevronDown,
+  Columns2,
+  Download,
+  Maximize2,
+  Monitor,
+  MonitorOff,
+  Rows2,
+  X,
+} from 'lucide-react';
 import type {
   ChatMessage,
   CoachingStyle,
@@ -7,6 +16,7 @@ import type {
   EngineMode,
   GameFormat,
   HandLogEntry,
+  LayoutMode,
   LeakAuditReport,
   OpponentArchetype,
   OpponentProfile,
@@ -27,14 +37,26 @@ import { OpponentTrackerPanel } from './components/OpponentTrackerPanel';
 import { CoachingConsole } from './components/CoachingConsole';
 import { HandLogView } from './components/HandLogView';
 import { LeakReviewView } from './components/LeakReviewView';
+import { WikiView } from './components/WikiView';
 
-type ActiveView = 'live' | 'log' | 'leaks';
+type ActiveView = 'live' | 'log' | 'leaks' | 'wiki';
+
+declare global {
+  interface Window {
+    feltsenseDesktop?: {
+      isDesktop: boolean;
+      setLayoutMode: (mode: LayoutMode) => Promise<LayoutMode>;
+      onLayoutChanged?: (handler: (mode: LayoutMode) => void) => () => void;
+    };
+  }
+}
 
 const STORAGE_OPPONENTS_KEY = 'feltsense_opponents_v1';
 const STORAGE_HANDS_KEY = 'feltsense_hands_v1';
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('live');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('normal');
   const [engineMode, setEngineMode] = useState<EngineMode>('builtin');
   const [gameFormat, setGameFormat] = useState<GameFormat>('Cash 6-Max');
   const [coachingStyle, setCoachingStyle] = useState<CoachingStyle>('Balanced GTO');
@@ -126,6 +148,48 @@ export default function App() {
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [menuOpen]);
+
+  useEffect(() => {
+    const unsub = window.feltsenseDesktop?.onLayoutChanged?.((mode) => {
+      setLayoutMode(mode);
+    });
+    return () => {
+      unsub?.();
+    };
+  }, []);
+
+  const enteredNativeFullscreenRef = useRef(false);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (document.fullscreenElement) {
+        enteredNativeFullscreenRef.current = true;
+      } else if (enteredNativeFullscreenRef.current) {
+        enteredNativeFullscreenRef.current = false;
+        setLayoutMode((prev) => (prev === 'fullscreen' ? 'normal' : prev));
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleLayoutChange = useCallback((nextMode: LayoutMode) => {
+    setLayoutMode(nextMode);
+    if (window.feltsenseDesktop?.setLayoutMode) {
+      void window.feltsenseDesktop.setLayoutMode(nextMode).catch(() => {});
+      return;
+    }
+    if (typeof document !== 'undefined') {
+      if (nextMode === 'fullscreen') {
+        if (!document.fullscreenElement) {
+          void document.documentElement.requestFullscreen?.().catch(() => {});
+        }
+      } else if (document.fullscreenElement) {
+        enteredNativeFullscreenRef.current = false;
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    }
+  }, []);
 
   const speakDirective = useCallback(
     (text: string) => {
@@ -687,11 +751,149 @@ export default function App() {
     setActiveView('live');
   };
 
+  const headerInnerWidth = layoutMode === 'fullscreen' ? 'w-full' : 'max-w-[1440px] mx-auto';
+  const mainContainerClass =
+    layoutMode === 'fullscreen'
+      ? 'flex-1 w-full px-4 sm:px-6 py-4'
+      : layoutMode === 'split-top'
+      ? 'flex-1 w-full max-w-[1680px] mx-auto px-4 sm:px-5 py-3'
+      : 'flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5';
+
+  const screenWatcherNode = (
+    <ScreenWatcher
+      isStreaming={isStreaming}
+      isAnalyzing={isAnalyzing}
+      watchInterval={watchInterval}
+      onWatchIntervalChange={setWatchInterval}
+      onStartShare={startScreenShare}
+      onStopShare={stopScreenShare}
+      videoRef={videoRef}
+      previewImageUrl={previewImageUrl}
+      cropRect={cropRect}
+      onCropChange={setCropRect}
+      onAnalyzeFrame={handleAnalyzeCurrentFrame}
+      onUploadOrPasteImage={handleUploadOrPaste}
+      onLoadSampleSpot={handleLoadSampleSpot}
+      streamError={streamError}
+      lastCaptureTime={lastCaptureTime}
+      detectedBoxes={analysis?.detectedBoxes}
+      tableDetected={analysis ? analysis.tableDetected : null}
+      compactStage={layoutMode === 'split-top'}
+    />
+  );
+
+  const oddsPanelNode = (
+    <OddsCalculatorPanel
+      analysis={analysis}
+      opponents={opponents}
+      selectedArchetype={selectedArchetype}
+      onSelectArchetype={setSelectedArchetype}
+      fourColorDeck={fourColorDeck}
+      onRunLocalAdvice={(params) => {
+        const localResult = runLocalInstantCoach({
+          ...params,
+          gameFormat,
+          coachingStyle,
+        });
+        setAnalysis(localResult);
+        setAnalysisError(null);
+        if (localResult.recommendedAction !== 'WAIT') {
+          speakDirective(
+            `${localResult.recommendedAction}. ${
+              localResult.sizing && localResult.sizing !== 'N/A'
+                ? localResult.sizing + '. '
+                : ''
+            }${localResult.actionSummary}`
+          );
+        }
+      }}
+    />
+  );
+
+  const opponentPanelNode = (
+    <OpponentTrackerPanel
+      opponents={opponents}
+      selectedArchetype={selectedArchetype}
+      onSyncToOdds={(arch) => setSelectedArchetype(arch)}
+      onUpdateArchetype={(id, arch) =>
+        setOpponents((prev) =>
+          prev.map((o) =>
+            o.id === id
+              ? {
+                  ...o,
+                  archetype: arch,
+                  tailoredAdvice: ARCHETYPE_GUIDANCE[arch].strategy,
+                }
+              : o
+          )
+        )
+      }
+      onUpdateNote={(id, notes) =>
+        setOpponents((prev) => prev.map((o) => (o.id === id ? { ...o, notes } : o)))
+      }
+      onAddManualOpponent={(name, position, archetype) => {
+        const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        setOpponents((prev) => [
+          {
+            id: `${id}-${Date.now()}`,
+            name,
+            position,
+            archetype,
+            handsObserved: 1,
+            voluntaryActions: 1,
+            aggressiveActions:
+              archetype.includes('Aggressive') || archetype === 'Maniac' ? 1 : 0,
+            passiveActions: archetype.includes('Passive') ? 1 : 0,
+            foldActions: 0,
+            recentActions: [],
+            notes: '',
+            tailoredAdvice: ARCHETYPE_GUIDANCE[archetype].strategy,
+            lastUpdated: Date.now(),
+          },
+          ...prev,
+        ]);
+      }}
+      onRemoveOpponent={(id) =>
+        setOpponents((prev) => prev.filter((o) => o.id !== id))
+      }
+      onClearOpponents={() => setOpponents([])}
+    />
+  );
+
+  const coachingConsoleNode = (
+    <CoachingConsole
+      analysis={analysis}
+      isAnalyzing={isAnalyzing}
+      analysisError={analysisError}
+      engineMode={engineMode}
+      onEngineModeChange={setEngineMode}
+      voiceEnabled={voiceEnabled}
+      onToggleVoice={() => {
+        if (voiceEnabled && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+        setVoiceEnabled((v) => !v);
+      }}
+      gameFormat={gameFormat}
+      coachingStyle={coachingStyle}
+      onGameFormatChange={setGameFormat}
+      onCoachingStyleChange={setCoachingStyle}
+      fourColorDeck={fourColorDeck}
+      onToggleFourColor={() => setFourColorDeck((v) => !v)}
+      onDeepAnalyze={() =>
+        handleAnalyzeCurrentFrame(isStreaming ? 'screen' : 'upload', true)
+      }
+      chatMessages={chatMessages}
+      isAsking={isAsking}
+      onAskQuestion={handleAskQuestion}
+    />
+  );
+
   return (
     <div className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col">
       {/* Strict 3-Zone Top Bar */}
       <header className="border-b border-slate-800/80 bg-[#0D1218]">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+        <div className={`${headerInnerWidth} px-4 sm:px-6 h-14 flex items-center justify-between gap-8`}>
           <a
             href="#top"
             onClick={(e) => {
@@ -709,6 +911,7 @@ export default function App() {
                 { id: 'live', label: 'Live Table' },
                 { id: 'log', label: 'Hand Log' },
                 { id: 'leaks', label: 'Leak Review' },
+                { id: 'wiki', label: 'Wiki' },
               ] as const
             ).map((tab) => (
               <button
@@ -803,134 +1006,104 @@ export default function App() {
       </header>
 
       {/* Main Workspace */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
+      <main className={mainContainerClass}>
         {activeView === 'live' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left Primary Column: Screen Feed + Real-Time Odds + Opponent Tracker */}
-            <div className="lg:col-span-8 space-y-5">
-              <ScreenWatcher
-                isStreaming={isStreaming}
-                isAnalyzing={isAnalyzing}
-                watchInterval={watchInterval}
-                onWatchIntervalChange={setWatchInterval}
-                onStartShare={startScreenShare}
-                onStopShare={stopScreenShare}
-                videoRef={videoRef}
-                previewImageUrl={previewImageUrl}
-                cropRect={cropRect}
-                onCropChange={setCropRect}
-                onAnalyzeFrame={handleAnalyzeCurrentFrame}
-                onUploadOrPasteImage={handleUploadOrPaste}
-                onLoadSampleSpot={handleLoadSampleSpot}
-                streamError={streamError}
-                lastCaptureTime={lastCaptureTime}
-                detectedBoxes={analysis?.detectedBoxes}
-                tableDetected={analysis ? analysis.tableDetected : null}
-              />
+          <div className="space-y-4">
+            {/* Workspace Layout Design Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#10151D] px-4 py-2.5">
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <span className="font-medium text-slate-200">Workspace Layout</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {layoutMode === 'split-top'
+                    ? 'Poker game stays on top · coach, odds, and profiler docked below'
+                    : layoutMode === 'fullscreen'
+                    ? 'Full-width monitor view with side-by-side odds & opponent tools'
+                    : 'Standard two-column coaching desk'}
+                </span>
+              </div>
 
-              <OddsCalculatorPanel
-                analysis={analysis}
-                opponents={opponents}
-                selectedArchetype={selectedArchetype}
-                onSelectArchetype={setSelectedArchetype}
-                fourColorDeck={fourColorDeck}
-                onRunLocalAdvice={(params) => {
-                  const localResult = runLocalInstantCoach({
-                    ...params,
-                    gameFormat,
-                    coachingStyle,
-                  });
-                  setAnalysis(localResult);
-                  setAnalysisError(null);
-                  if (localResult.recommendedAction !== 'WAIT') {
-                    speakDirective(
-                      `${localResult.recommendedAction}. ${
-                        localResult.sizing && localResult.sizing !== 'N/A'
-                          ? localResult.sizing + '. '
-                          : ''
-                      }${localResult.actionSummary}`
-                    );
-                  }
-                }}
-              />
+              <div
+                role="group"
+                aria-label="Workspace layout design"
+                className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B0F14] p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleLayoutChange('normal')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    layoutMode === 'normal'
+                      ? 'bg-slate-800 text-emerald-400'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Columns2 className="w-3.5 h-3.5" />
+                  <span>Normal</span>
+                </button>
 
-              <OpponentTrackerPanel
-                opponents={opponents}
-                selectedArchetype={selectedArchetype}
-                onSyncToOdds={(arch) => setSelectedArchetype(arch)}
-                onUpdateArchetype={(id, arch) =>
-                  setOpponents((prev) =>
-                    prev.map((o) =>
-                      o.id === id
-                        ? {
-                            ...o,
-                            archetype: arch,
-                            tailoredAdvice: ARCHETYPE_GUIDANCE[arch].strategy,
-                          }
-                        : o
-                    )
-                  )
-                }
-                onUpdateNote={(id, notes) =>
-                  setOpponents((prev) => prev.map((o) => (o.id === id ? { ...o, notes } : o)))
-                }
-                onAddManualOpponent={(name, position, archetype) => {
-                  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-                  setOpponents((prev) => [
-                    {
-                      id: `${id}-${Date.now()}`,
-                      name,
-                      position,
-                      archetype,
-                      handsObserved: 1,
-                      voluntaryActions: 1,
-                      aggressiveActions: archetype.includes('Aggressive') || archetype === 'Maniac' ? 1 : 0,
-                      passiveActions: archetype.includes('Passive') ? 1 : 0,
-                      foldActions: 0,
-                      recentActions: [],
-                      notes: '',
-                      tailoredAdvice: ARCHETYPE_GUIDANCE[archetype].strategy,
-                      lastUpdated: Date.now(),
-                    },
-                    ...prev,
-                  ]);
-                }}
-                onRemoveOpponent={(id) =>
-                  setOpponents((prev) => prev.filter((o) => o.id !== id))
-                }
-                onClearOpponents={() => setOpponents([])}
-              />
+                <button
+                  type="button"
+                  onClick={() => handleLayoutChange('fullscreen')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    layoutMode === 'fullscreen'
+                      ? 'bg-slate-800 text-emerald-400'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Full Screen</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleLayoutChange('split-top')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    layoutMode === 'split-top'
+                      ? 'bg-slate-800 text-emerald-400'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Rows2 className="w-3.5 h-3.5" />
+                  <span>Split · Game on Top</span>
+                </button>
+              </div>
             </div>
 
-            {/* Right Sticky Coaching Console */}
-            <div className="lg:col-span-4 lg:sticky lg:top-5">
-              <CoachingConsole
-                analysis={analysis}
-                isAnalyzing={isAnalyzing}
-                analysisError={analysisError}
-                engineMode={engineMode}
-                onEngineModeChange={setEngineMode}
-                voiceEnabled={voiceEnabled}
-                onToggleVoice={() => {
-                  if (voiceEnabled && 'speechSynthesis' in window) {
-                    window.speechSynthesis.cancel();
-                  }
-                  setVoiceEnabled((v) => !v);
-                }}
-                gameFormat={gameFormat}
-                coachingStyle={coachingStyle}
-                onGameFormatChange={setGameFormat}
-                onCoachingStyleChange={setCoachingStyle}
-                fourColorDeck={fourColorDeck}
-                onToggleFourColor={() => setFourColorDeck((v) => !v)}
-                onDeepAnalyze={() =>
-                  handleAnalyzeCurrentFrame(isStreaming ? 'screen' : 'upload', true)
-                }
-                chatMessages={chatMessages}
-                isAsking={isAsking}
-                onAskQuestion={handleAskQuestion}
-              />
-            </div>
+            {layoutMode === 'split-top' ? (
+              <div>
+                {/* Top Half: Poker Game pinned on top */}
+                <div className="sticky top-0 z-30 bg-[#0B0F14] pb-3 border-b border-slate-800/90">
+                  {screenWatcherNode}
+                </div>
+
+                {/* Bottom Half: Coach, Odds Calculator, and Opponent Profiler underneath */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3 items-start">
+                  <div className="lg:col-span-4">{coachingConsoleNode}</div>
+                  <div className="lg:col-span-4">{oddsPanelNode}</div>
+                  <div className="lg:col-span-4">{opponentPanelNode}</div>
+                </div>
+              </div>
+            ) : layoutMode === 'fullscreen' ? (
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                <div className="xl:col-span-8 space-y-5">
+                  {screenWatcherNode}
+                  <div className="grid grid-cols-1 2xl:grid-cols-2 gap-5 items-start">
+                    {oddsPanelNode}
+                    {opponentPanelNode}
+                  </div>
+                </div>
+                <div className="xl:col-span-4 xl:sticky xl:top-4">{coachingConsoleNode}</div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <div className="lg:col-span-8 space-y-5">
+                  {screenWatcherNode}
+                  {oddsPanelNode}
+                  {opponentPanelNode}
+                </div>
+                <div className="lg:col-span-4 lg:sticky lg:top-5">{coachingConsoleNode}</div>
+              </div>
+            )}
           </div>
         )}
 
@@ -953,6 +1126,8 @@ export default function App() {
             onGenerateReport={handleGenerateLeakAudit}
           />
         )}
+
+        {activeView === 'wiki' && <WikiView />}
       </main>
 
       {activeModal && (

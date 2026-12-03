@@ -6,6 +6,8 @@ export type WatchInterval = 'smart' | '2s' | '4s' | '8s' | '15s' | 'manual';
 
 export type EngineMode = 'builtin' | 'turbo' | 'deep';
 
+export type LayoutMode = 'normal' | 'fullscreen' | 'split-top';
+
 export type PokerAction =
   | 'FOLD'
   | 'CHECK'

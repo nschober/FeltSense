@@ -2,7 +2,7 @@
 
 **MIT License** · Designed by **IFixBrokeStuff** · Coded by **Gemini 4 Hydrogen**
 
-FeltSense is a standalone poker coaching app with a **built-in AI card & pot reader** (`tesseract.js` + Canvas suit recognition), a real-time Monte Carlo odds & hand strength calculator, and an opponent archetype profiler—all bundled in one package with no browser or external API key required.
+FeltSense is a standalone poker coaching app with a **built-in AI card & pot reader** (`tesseract.js` + Canvas suit recognition), a real-time Monte Carlo odds & hand strength calculator, and an opponent archetype profiler—all bundled in one package with no browser or external API key required. See **[WIKI.md](./WIKI.md)** (or the **Wiki** tab inside the app) for full documentation on layouts, live capture, and strategy tools.
 
 ## Build & Install the Windows App (`.exe`)
 

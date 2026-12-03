@@ -30,6 +30,7 @@ interface ScreenWatcherProps {
   lastCaptureTime: number | null;
   detectedBoxes?: TableAnalysis['detectedBoxes'];
   tableDetected?: boolean | null;
+  compactStage?: boolean;
 }
 
 const SAMPLE_SPOTS = [
@@ -68,6 +69,7 @@ export const ScreenWatcher: React.FC<ScreenWatcherProps> = ({
   lastCaptureTime,
   detectedBoxes,
   tableDetected,
+  compactStage = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -286,9 +288,11 @@ export const ScreenWatcher: React.FC<ScreenWatcherProps> = ({
           const f = e.dataTransfer.files?.[0];
           if (f) handleFile(f, 'upload');
         }}
-        className={`relative aspect-video w-full bg-[#070A0E] flex items-center justify-center overflow-hidden select-none ${
-          cropMode ? 'cursor-crosshair' : ''
-        } ${isDraggingFile ? 'ring-2 ring-inset ring-emerald-500' : ''}`}
+        className={`relative w-full bg-[#070A0E] flex items-center justify-center overflow-hidden select-none ${
+          compactStage ? 'h-[34vh] min-h-[220px] max-h-[380px]' : 'aspect-video'
+        } ${cropMode ? 'cursor-crosshair' : ''} ${
+          isDraggingFile ? 'ring-2 ring-inset ring-emerald-500' : ''
+        }`}
       >
         <video
           ref={videoRef}

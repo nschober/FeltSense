@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, desktopCapturer, dialog, ipcMain, session } = require('electron');
+const { app, BrowserWindow, Menu, desktopCapturer, dialog, ipcMain, screen, session } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -139,6 +139,42 @@ function showSourcePicker(sources) {
   });
 }
 
+function applyWindowLayout(mode) {
+  if (!mainWindow || mainWindow.isDestroyed()) return mode;
+  const { workArea } = screen.getPrimaryDisplay();
+
+  if (mode === 'fullscreen') {
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setFullScreen(true);
+    return 'fullscreen';
+  }
+
+  if (mainWindow.isFullScreen()) {
+    mainWindow.setFullScreen(false);
+  }
+  // Keep poker game window above FeltSense whenever the user interacts with the table
+  mainWindow.setAlwaysOnTop(false);
+
+  if (mode === 'split-top') {
+    const topPokerHeight = Math.round(workArea.height * 0.54);
+    const appHeight = Math.max(320, workArea.height - topPokerHeight);
+    mainWindow.setBounds({
+      x: workArea.x,
+      y: workArea.y + topPokerHeight,
+      width: workArea.width,
+      height: appHeight,
+    });
+    return 'split-top';
+  }
+
+  const targetW = Math.min(1440, workArea.width);
+  const targetH = Math.min(920, workArea.height);
+  const x = workArea.x + Math.round((workArea.width - targetW) / 2);
+  const y = workArea.y + Math.round((workArea.height - targetH) / 2);
+  mainWindow.setBounds({ x, y, width: targetW, height: targetH });
+  return 'normal';
+}
+
 function buildAppMenu() {
   const template = [
     {
@@ -147,6 +183,32 @@ function buildAppMenu() {
         { role: 'reload', label: 'Reload Table View' },
         { type: 'separator' },
         { role: 'quit', label: 'Exit FeltSense' },
+      ],
+    },
+    {
+      label: 'Layout',
+      submenu: [
+        {
+          label: 'Normal Screen',
+          click: () => {
+            const applied = applyWindowLayout('normal');
+            mainWindow?.webContents.send('feltsense:layout-changed', applied);
+          },
+        },
+        {
+          label: 'Full Screen',
+          click: () => {
+            const applied = applyWindowLayout('fullscreen');
+            mainWindow?.webContents.send('feltsense:layout-changed', applied);
+          },
+        },
+        {
+          label: 'Split Screen (Poker Game on Top)',
+          click: () => {
+            const applied = applyWindowLayout('split-top');
+            mainWindow?.webContents.send('feltsense:layout-changed', applied);
+          },
+        },
       ],
     },
     {
@@ -199,14 +261,19 @@ async function createWindow() {
     }
   });
 
+  ipcMain.handle('feltsense:set-layout-mode', (_event, mode) => {
+    return applyWindowLayout(mode);
+  });
+
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1024,
-    minHeight: 700,
+    minWidth: 960,
+    minHeight: 340,
     backgroundColor: '#0B0F14',
     title: 'FeltSense — Live Poker Coach',
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
