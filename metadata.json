@@ -1,0 +1,6 @@
+{
+  "name": "FeltSense",
+  "description": "FeltSense — Real-time screen-watching poker coach with built-in AI card vision, pot odds calculator, and opponent profiling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
